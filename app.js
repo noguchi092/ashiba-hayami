@@ -698,6 +698,7 @@ $("duplicate").onclick=()=>{const copies=selectedBlocks().map(b=>({...b,id:uid()
 $("remove").onclick=removeSelected;
 document.addEventListener("keydown",e=>{
   if(e.key!=="Delete"&&e.key!=="Backspace")return;
+  if(document.querySelector(".scaffold-3d-dialog[open]"))return;
   const target=e.target;
   if(target instanceof HTMLInputElement||target instanceof HTMLTextAreaElement||target instanceof HTMLSelectElement||target?.isContentEditable)return;
   if(!selectedIds.size)return;
