@@ -69,17 +69,18 @@ function planEdgeSegments(sourceBlocks=blocks){
     const c=corners(b),horizontalKind=Number(b.rotation)===0?"long":"end",verticalKind=Number(b.rotation)===0?"end":"long";
     [[c[0],c[1],"h",horizontalKind],[c[2],c[3],"h",horizontalKind],[c[0],c[2],"v",verticalKind],[c[1],c[3],"v",verticalKind]].forEach(([start,end,axis,kind])=>{
       const fixed=Math.round((axis==="h"?start[1]:start[0])*1000),a=axis==="h"?start[0]:start[1],z=axis==="h"?end[0]:end[1],lo=Math.min(a,z),hi=Math.max(a,z),key=axis+":"+fixed;
-      if(!lines.has(key))lines.set(key,[]);lines.get(key).push({lo,hi,kind,protection:b.endProtection??"handrail"});
+      if(!lines.has(key))lines.set(key,[]);lines.get(key).push({lo,hi,kind,protection:b.endProtection??"handrail",base:Number(b.baseHeight||0)});
     });
   });
   const standard=[1829,1524,1219,914,610,600,475];
   const nearestRail=mm=>standard.find(size=>Math.abs(size-mm)<10)??Math.round(mm);
   const edges=[];
-  lines.forEach(segments=>{
+  lines.forEach((segments,key)=>{
+    const [axis,fixedKey]=key.split(":"),fixed=Number(fixedKey)/1000;
     const points=[...new Set(segments.flatMap(segment=>[segment.lo,segment.hi]).map(v=>Math.round(v*1000)))].sort((a,z)=>a-z);
     for(let i=0;i<points.length-1;i++){
       const lo=points[i]/1000,hi=points[i+1]/1000,mid=(lo+hi)/2,covering=segments.filter(segment=>mid>segment.lo-0.001&&mid<segment.hi+0.001);
-      if(covering.length)edges.push({size:nearestRail((hi-lo)*mmPerPx),kind:covering[0].kind,coverage:covering.length,protection:covering[0].protection});
+      if(covering.length)edges.push({size:nearestRail((hi-lo)*mmPerPx),kind:covering[0].kind,coverage:covering.length,protection:covering[0].protection,x1:(axis==="h"?lo:fixed)*mmPerPx,z1:(axis==="h"?fixed:lo)*mmPerPx,x2:(axis==="h"?hi:fixed)*mmPerPx,z2:(axis==="h"?fixed:hi)*mmPerPx,base:Math.min(...covering.map(v=>v.base))});
     }
   });
   return edges;
@@ -855,3 +856,41 @@ try{
 }catch{localStorage.removeItem(KEY)}
 renderLevelRows();updateDefaultHeightPreview();applyPanelState();setStageSize();renderBlocks();updateSummary();updateSelectionEditor();status($("status").textContent);
 
+
+
+// Open a fresh read-only snapshot of the current plan. Loading 3D cannot block the 2D app.
+function scaffold3DModel(){
+  const layers=new Map();
+  blocks.forEach(b=>{
+    workFloorHeights(b).forEach(h=>{
+      const level=Number(b.baseHeight||0)+h;
+      if(!layers.has(level))layers.set(level,[]);
+      layers.get(level).push(b);
+    });
+  });
+  return {
+    blocks:blocks.map(b=>({
+      x:b.x*mmPerPx,z:b.y*mmPerPx,span:Number(b.span),width:Number(b.width),rotation:Number(b.rotation),
+      base:Number(b.baseHeight||0),floors:workFloorHeights(b).map(h=>Number(b.baseHeight||0)+h),
+      hasStair:b.hasStair,outerProtection:b.outerProtection,innerProtection:b.innerProtection
+    })),
+    posts:uniquePostPositions().map(p=>{
+      const plan=solveColumn(p.firstHeight),parts=columnParts(p.block,p.corner);
+      return{x:p.x*mmPerPx,z:p.y*mmPerPx,base:p.baseHeight,top:Number(p.block.fl)+900,
+        jack:plan?.jack??0,parts:plan&&validColumnParts(p.block,parts)?parts:[]};
+    }),
+    roots:uniquePlanEdges(),
+    layers:[...layers].map(([level,items])=>({level,edges:uniquePlanEdges(items)}))
+  };
+}
+const preview3DButton=$("openScaffold3D");
+if(preview3DButton)preview3DButton.onclick=async()=>{
+  preview3DButton.disabled=true;
+  try{
+    const {openScaffold3D}=await import("./scaffold-3d.js?v=1");
+    await openScaffold3D(scaffold3DModel());
+  }catch(error){
+    console.error(error);status("3D表示を読み込めませんでした。平面図は引き続き利用できます。");
+    alert("3D表示を読み込めませんでした。通信環境をご確認ください。");
+  }finally{preview3DButton.disabled=false}
+};
