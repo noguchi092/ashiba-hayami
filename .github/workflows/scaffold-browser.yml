@@ -1,0 +1,60 @@
+name: Scaffold browser smoke test
+on:
+  pull_request:
+    paths:
+      - 'app.js'
+      - 'index.html'
+      - 'scaffold-3d.js'
+      - '.github/workflows/scaffold-browser.yml'
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.52.0
+      - run: npx playwright install --with-deps chromium
+      - name: Browser smoke test
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 >/tmp/scaffold-http.log 2>&1 &
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+          try {
+            const page=await browser.newPage({viewport:{width:1440,height:900}});
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.message));
+            await page.addInitScript(()=>{
+              localStorage.setItem('ashiba-hayami-v1',JSON.stringify({workFloorBasisV2:true,mmPerPx:10,blocks:[
+                {id:'a',x:40,y:50,span:1829,width:914,rotation:0,baseHeight:0,firstFloorFL:700,floorCount:3,hasStair:true,outerProtection:'advance',innerProtection:'handrail',endProtection:'handrail'},
+                {id:'b',x:222.9,y:50,span:1829,width:914,rotation:0,baseHeight:0,firstFloorFL:700,floorCount:3,outerProtection:'handrail',innerProtection:'none',endProtection:'handrail'}
+              ]}));
+            });
+            await page.goto('http://127.0.0.1:8080/',{waitUntil:'domcontentloaded'});
+            await page.waitForFunction(()=>document.querySelector('#metricCount')?.textContent==='2',{},{timeout:30000});
+            const before=await page.locator('#quantityBody').innerText();
+            await page.locator('#openScaffold3D').click();
+            const dialog=page.locator('.scaffold-3d-dialog');
+            await dialog.locator('canvas').waitFor({timeout:30000});
+            const canvas=dialog.locator('canvas');
+            assert.ok(await canvas.evaluate(c=>c.width>0&&c.height>0));
+            const initial=await canvas.screenshot();
+            await dialog.locator('[data-plus]').click();
+            const zoomed=await canvas.screenshot();
+            assert.ok(!initial.equals(zoomed),'Zoom should change pixels');
+            await dialog.locator('[data-fit]').click();
+            await dialog.locator('[data-decks]').uncheck();
+            assert.ok(!initial.equals(await canvas.screenshot()),'Deck toggle should change pixels');
+            await dialog.locator('[data-close]').click();
+            assert.equal(await page.locator('#quantityBody').innerText(),before);
+            assert.equal(await page.locator('#metricCount').innerText(),'2');
+            assert.deepEqual(errors,[]);
+            console.log('PASS: WebGL canvas, zoom, deck visibility, unchanged quantities, no page errors');
+          } finally { await browser.close(); }
+          JS
